@@ -24,7 +24,7 @@ app = FastAPI(
     description="Backend API for the Gopichand Bagadi professional portfolio.",
 )
 
-frontend_origins = os.getenv("FRONTEND_ORIGINS", "https://gopichand-portfolio-fullstack.vercel.app,")
+frontend_origins = os.getenv("FRONTEND_ORIGINS", "https://gopichand-portfolio-fullstack.vercel.app")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip().rstrip("/") for origin in frontend_origins.split(",") if origin.strip()],
