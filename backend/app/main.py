@@ -58,6 +58,44 @@ class Feedback(ContactRequest):
 DB = Path(os.getenv("PORTFOLIO_DB") or Path(__file__).resolve().parents[1] / "data/portfolio.sqlite3")
 
 
+DATABASE_URL = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
+
+
+def store_submission(kind, payload, row_id=None, status=None):
+    values = (kind, payload.name, str(payload.email), payload.message, getattr(payload, "grade", None))
+    if DATABASE_URL:
+        import psycopg
+        with psycopg.connect(DATABASE_URL, connect_timeout=8, prepare_threshold=None) as db:
+            if row_id is not None:
+                db.execute("UPDATE submissions SET notification=%s WHERE id=%s", (status, row_id))
+                return
+            db.execute("""CREATE TABLE IF NOT EXISTS submissions (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                kind TEXT NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL,
+                message TEXT NOT NULL, grade INTEGER CHECK (grade BETWEEN 1 AND 5),
+                received_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+                notification TEXT DEFAULT 'pending'
+            )""")
+            return db.execute("""INSERT INTO submissions(kind,name,email,message,grade)
+                VALUES (%s,%s,%s,%s,%s) RETURNING id""", values).fetchone()[0]
+
+    if os.getenv("VERCEL"):
+        logger.error("Configure DATABASE_URL on the backend deployment.")
+        raise RuntimeError("Persistent storage unavailable")
+    DB.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(DB)) as db, db:
+        if row_id is not None:
+            db.execute("UPDATE submissions SET notification=? WHERE id=?", (status, row_id))
+            return
+        db.execute("""CREATE TABLE IF NOT EXISTS submissions (
+            id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
+            email TEXT NOT NULL, message TEXT NOT NULL, grade INTEGER,
+            received_at TEXT DEFAULT CURRENT_TIMESTAMP, notification TEXT DEFAULT 'pending'
+        )""")
+        return db.execute("""INSERT INTO submissions(kind,name,email,message,grade)
+            VALUES (?,?,?,?,?)""", values).lastrowid
+
+
 def notify(row_id, kind, payload):
     status = "disabled"
     required_settings = ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "OWNER_EMAIL")
@@ -90,24 +128,18 @@ def notify(row_id, kind, payload):
             row_id,
             ", ".join(missing_settings),
         )
-    with closing(sqlite3.connect(DB)) as db, db:
-        db.execute("UPDATE submissions SET notification=? WHERE id=?", (status, row_id))
+    try:
+        store_submission(kind, payload, row_id, status)
+    except Exception as exc:
+        logger.warning("Notification status update failed (%s)", type(exc).__name__)
 
 
 def save(payload, tasks):
     kind = "feedback" if isinstance(payload, Feedback) else "contact"
     try:
-        DB.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(DB)) as db, db:
-            db.execute("""CREATE TABLE IF NOT EXISTS submissions (
-                id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
-                email TEXT NOT NULL, message TEXT NOT NULL, grade INTEGER,
-                received_at TEXT DEFAULT CURRENT_TIMESTAMP, notification TEXT DEFAULT 'pending'
-            )""")
-            row_id = db.execute("""INSERT INTO submissions(kind,name,email,message,grade)
-                VALUES (?,?,?,?,?)""", (kind, payload.name, str(payload.email),
-                                        payload.message, getattr(payload, "grade", None))).lastrowid
-    except (OSError, sqlite3.Error) as exc:
+        row_id = store_submission(kind, payload)
+    except Exception as exc:
+        logger.error("Submission storage failed (%s)", type(exc).__name__)
         raise HTTPException(503, "Could not save. Please email directly.") from exc
     tasks.add_task(notify, row_id, kind, payload)
     return {"status": "received", "message": "Thank you. Your message has been recorded."}
