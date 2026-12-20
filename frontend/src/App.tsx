@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Download, Mail, MapPin, Phone, Menu, X, Code2, BrainCircuit, Cloud, Database, ShieldCheck, Layers, Send, CheckCircle2 } from 'lucide-react';
 
-const API = (import.meta.env.VITE_API_URL || 'https://gopichand-portfolio-fullstack.vercel.app/').replace(/\/+$/, '');
+const API = (import.meta.env.VITE_API_URL || 'https://gopichand-portfolio-fullstack-2qy5.vercel.app/').replace(/\/+$/, '');
 const RESUME_URL = '/assets/Gopichand-Bagadi-Resume.pdf';
 
 async function parseApiResponse(response: Response) {
