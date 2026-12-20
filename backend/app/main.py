@@ -1,6 +1,11 @@
 from datetime import datetime, timezone
 from pathlib import Path
-import json
+import sqlite3
+import smtplib
+import ssl
+from contextlib import closing
+from email.message import EmailMessage
+from fastapi import BackgroundTasks
 import os
 
 from fastapi import FastAPI, HTTPException
@@ -26,6 +31,7 @@ app.add_middleware(
 )
 
 class ContactRequest(BaseModel):
+    model_config = {"str_strip_whitespace": True}
     name: str = Field(min_length=2, max_length=100)
     email: EmailStr
     message: str = Field(min_length=10, max_length=5000)
@@ -38,20 +44,65 @@ def root():
 def health():
     return {"status": "ok", "service": "portfolio-api", "timestamp": datetime.now(timezone.utc).isoformat()}
 
-@app.post("/api/contact", status_code=201)
-def submit_contact(payload: ContactRequest):
-    """Store contact submissions locally as JSONL. Configure SMTP/email provider before production use."""
-    data_dir = Path(__file__).resolve().parents[1] / "data"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    record = {
-        "name": payload.name,
-        "email": str(payload.email),
-        "message": payload.message,
-        "received_at": datetime.now(timezone.utc).isoformat(),
-    }
+@app.get("/api/feedback")
+def feedback_info():
+    return {"message": "Use POST /api/feedback to submit feedback. Submissions are private."}
+
+class Feedback(ContactRequest):
+    grade: int = Field(strict=True, ge=1, le=5)
+
+
+DB = Path(os.getenv("PORTFOLIO_DB") or Path(__file__).resolve().parents[1] / "data/portfolio.sqlite3")
+
+
+def notify(row_id, kind, payload):
+    status = "disabled"
+    if all(os.getenv(key, "").strip() for key in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "OWNER_EMAIL")):
+        status = "failed"
+        try:
+            mail = EmailMessage()
+            mail["From"] = os.environ["SMTP_FROM"]
+            mail["To"] = os.environ["OWNER_EMAIL"]
+            mail["Reply-To"] = str(payload.email)
+            mail["Subject"] = f"Portfolio {kind} #{row_id}"
+            grade = f"Grade: {payload.grade}/5" if isinstance(payload, Feedback) else ""
+            mail.set_content(f"{payload.name} <{payload.email}>\n{grade}\n\n{payload.message}")
+            with smtplib.SMTP(os.environ["SMTP_HOST"], int(os.getenv("SMTP_PORT", "587")), timeout=10) as smtp:
+                smtp.starttls(context=ssl.create_default_context())
+                smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
+                smtp.send_message(mail)
+                status = "sent"
+        except Exception:
+            # Provider errors can contain private data. Record only the outcome.
+            pass
+    with closing(sqlite3.connect(DB)) as db, db:
+        db.execute("UPDATE submissions SET notification=? WHERE id=?", (status, row_id))
+
+
+def save(payload, tasks):
+    kind = "feedback" if isinstance(payload, Feedback) else "contact"
     try:
-        with (data_dir / "contact_messages.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
-    except OSError as exc:
-        raise HTTPException(status_code=500, detail="Could not save your message. Please email directly.") from exc
+        DB.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(DB)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS submissions (
+                id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL,
+                email TEXT NOT NULL, message TEXT NOT NULL, grade INTEGER,
+                received_at TEXT DEFAULT CURRENT_TIMESTAMP, notification TEXT DEFAULT 'pending'
+            )""")
+            row_id = db.execute("""INSERT INTO submissions(kind,name,email,message,grade)
+                VALUES (?,?,?,?,?)""", (kind, payload.name, str(payload.email),
+                                        payload.message, getattr(payload, "grade", None))).lastrowid
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "Could not save. Please email directly.") from exc
+    tasks.add_task(notify, row_id, kind, payload)
     return {"status": "received", "message": "Thank you. Your message has been recorded."}
+
+
+@app.post("/api/contact", status_code=201)
+def submit_contact(payload: ContactRequest, tasks: BackgroundTasks):
+    return save(payload, tasks)
+
+
+@app.post("/api/feedback", status_code=201)
+def submit_feedback(payload: Feedback, tasks: BackgroundTasks):
+    return save(payload, tasks)

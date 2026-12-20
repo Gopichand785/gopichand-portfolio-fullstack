@@ -76,7 +76,7 @@ Backend URLs:
 - Health check: http://127.0.0.1:8000/api/health
 - Interactive Swagger docs: http://127.0.0.1:8000/docs
 
-The contact endpoint is `POST /api/contact`. Submissions are validated and appended to `backend/data/contact_messages.jsonl`.
+Contacts and graded feedback use SQLite. See section 4.
 
 ## 2. Run the React frontend
 
@@ -139,9 +139,21 @@ Set `VITE_API_URL` to the deployed API URL **before** building the frontend. Set
 
 ## 4. Contact form behavior
 
-The form calls `POST /api/contact` and FastAPI validates name, email and message. For this starter project, messages are saved to a local JSON Lines file at `backend/data/contact_messages.jsonl`.
+From the project root in separate PowerShell terminals with dependencies installed, run
 
-**Before public deployment:** connect a real email provider (SMTP, Resend, SendGrid, etc.) or database, add rate limiting and spam protection, and configure HTTPS. A local file is suitable for development only; ephemeral hosting may not preserve it.
+    cd backend
+    .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+
+    cd frontend
+    npm run dev -- --host 127.0.0.1
+
+Open http://127.0.0.1:5173/#contact. Copy invitation creates text linking to #feedback. A localhost link works only on the same computer. GET /api/feedback provides submission instructions without exposing saved feedback. POST /api/contact and POST /api/feedback save private rows in backend/data/portfolio.sqlite3 on first submission. From backend, inspect locally with
+
+    .\.venv\Scripts\python.exe -c "import sqlite3; print(sqlite3.connect('file:data/portfolio.sqlite3?mode=ro',uri=True).execute('SELECT * FROM submissions ORDER BY id DESC LIMIT 20').fetchall())"
+
+Keep the database, backups and command output private. Times are UTC. For optional notifications copy backend/.env.example to backend/.env only if absent. Obtain STARTTLS host, port (typically 587), account username and a dedicated SMTP credential or app password from your mail provider's account or transactional email console. Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, authorized SMTP_FROM and OWNER_EMAIL there. Never put credentials in frontend variables, chat or Git. Restart the API. Blank host disables mail. Background delivery runs once after commit. Check notification for disabled, pending, failed or sent (SMTP acceptance only). Review failed or stuck pending rows manually.
+
+Before public deployment add rate limiting, spam protection, HTTPS and durable private database storage.
 
 ## 5. Personal details to verify before publishing
 
