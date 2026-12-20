@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from pathlib import Path
+import logging
 import sqlite3
 import smtplib
 import ssl
@@ -14,6 +15,8 @@ from pydantic import BaseModel, EmailStr, Field
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="Gopichand Bagadi Portfolio API",
@@ -57,7 +60,9 @@ DB = Path(os.getenv("PORTFOLIO_DB") or Path(__file__).resolve().parents[1] / "da
 
 def notify(row_id, kind, payload):
     status = "disabled"
-    if all(os.getenv(key, "").strip() for key in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "OWNER_EMAIL")):
+    required_settings = ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD", "SMTP_FROM", "OWNER_EMAIL")
+    missing_settings = [key for key in required_settings if not os.getenv(key, "").strip()]
+    if not missing_settings:
         status = "failed"
         try:
             mail = EmailMessage()
@@ -72,9 +77,19 @@ def notify(row_id, kind, payload):
                 smtp.login(os.environ["SMTP_USER"], os.environ["SMTP_PASSWORD"])
                 smtp.send_message(mail)
                 status = "sent"
-        except Exception:
-            # Provider errors can contain private data. Record only the outcome.
-            pass
+                logger.info("Email notification sent for submission %s.", row_id)
+        except (smtplib.SMTPException, OSError, ValueError) as exc:
+            logger.warning(
+                "Email notification failed for submission %s (%s).",
+                row_id,
+                type(exc).__name__,
+            )
+    else:
+        logger.warning(
+            "Email notification disabled for submission %s; missing settings: %s.",
+            row_id,
+            ", ".join(missing_settings),
+        )
     with closing(sqlite3.connect(DB)) as db, db:
         db.execute("UPDATE submissions SET notification=? WHERE id=?", (status, row_id))
 
