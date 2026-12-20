@@ -1,8 +1,17 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Download, Mail, MapPin, Phone, Menu, X, Code2, BrainCircuit, Cloud, Database, ShieldCheck, Layers, Send, CheckCircle2 } from 'lucide-react';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+const API = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
 const RESUME_URL = '/assets/Gopichand-Bagadi-Resume.pdf';
+
+async function parseApiResponse(response: Response) {
+ const contentType = response.headers.get('content-type') || '';
+ if (!contentType.toLowerCase().includes('application/json')) {
+  throw new Error('The API returned a webpage instead of JSON. Check that VITE_API_URL points to your deployed FastAPI backend, then redeploy Vercel.');
+ }
+ return response.json();
+}
+
 const skills = [
   { title: 'Programming & Backend', icon: Code2, items: ['Python','FastAPI','Tornado','REST APIs','Microservices','Postman'] },
   { title: 'Generative & Agentic AI', icon: BrainCircuit, items: ['LangGraph','LangChain','LLMs','Prompt Engineering','Multi-Agent Orchestration','Embeddings','Semantic Search','Vector Databases','Snowflake Cortex AI'] },
@@ -43,7 +52,7 @@ function App(){
    window.addEventListener('hashchange',navigate);
    return ()=>window.removeEventListener('hashchange',navigate);
  },[]);
- const submit=async(e:React.FormEvent)=>{e.preventDefault();setSending(true);setStatus('');try{const r=await fetch(`${API}/api/${feedback?"feedback":"contact"}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(feedback?{...form,grade:Number(grade)}:form)});const d=await r.json();if(!r.ok)throw new Error(r.status===422?'Check your name, email and message length.':'Unable to save. Please email me directly.');setGrade('');setStatus(feedback?'Thank you. Your feedback was saved privately.':'Thank you. Your enquiry has been received.');setForm({name:'',email:'',message:''});}catch(err){setStatus(err instanceof Error?err.message:'Something went wrong.');}finally{setSending(false);}};
+ const submit=async(e:React.FormEvent)=>{e.preventDefault();setSending(true);setStatus('');try{const r=await fetch(`${API}/api/${feedback?"feedback":"contact"}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(feedback?{...form,grade:Number(grade)}:form)});await parseApiResponse(r);if(!r.ok)throw new Error(r.status===422?'Check your name, email and message length.':'Unable to save. Please email directly.');setGrade('');setStatus(feedback?'Thank you. Your feedback was saved privately.':'Thank you. Your enquiry has been received.');setForm({name:'',email:'',message:''});}catch(err){setStatus(err instanceof TypeError?'Could not reach the API. Check the backend URL and CORS configuration.':err instanceof Error?err.message:'Something went wrong.');}finally{setSending(false);}};
  const close=()=>setMenu(false);
  return <><header className="header"><a className="brand" href="#home" onClick={close}>GB<span>.</span></a><button className="menu-toggle" onClick={()=>setMenu(!menu)} aria-label="Toggle navigation">{menu?<X/>:<Menu/>}</button><nav className={menu?'nav open':'nav'}>{[['About','#about'],['Experience','#experience'],['Projects','#projects'],['Skills','#skills'],['Credentials','#credentials'],['Contact','#contact']].map(([t,h])=><a key={t} href={h} onClick={close}>{t}</a>)}<a className="nav-resume" href={RESUME_URL} target="_blank" rel="noreferrer">View resume <ArrowUpRight size={14}/></a></nav></header>
  <main><section className="hero section" id="home"><div className="hero-copy"><div className="eyebrow"><span className="status-dot"/> OPEN TO PROFESSIONAL CONVERSATIONS</div><p className="hero-kicker">SENIOR SOFTWARE ENGINEER</p><h1>Gopichand<br/><em>Bagadi.</em></h1><p className="hero-lead">Building intelligent software at the intersection of <strong>Python engineering, Generative AI and cloud platforms.</strong></p><p className="hero-text">I develop backend services, AI-powered applications and multi-cloud solutions — translating complex engineering challenges into secure, scalable products.</p><div className="hero-actions"><a className="button primary" href="#projects">Explore my work <ArrowUpRight size={17}/></a><a className="button secondary" href={RESUME_URL} download="Gopichand-Bagadi-Resume.pdf">Download resume (PDF) <Download size={16}/></a></div><div className="hero-meta"><span><MapPin size={15}/> Hyderabad, India</span><a href="mailto:gopichandbagadi9@gmail.com"><Mail size={15}/> Email me</a></div></div><div className="hero-visual"><div className="portrait-frame"><img src="/assets/gopichand.webp" alt="Professional portrait of Gopichand Bagadi"/></div><div className="portrait-caption"><span>ENGINEERING</span><b>Software · AI · Cloud</b></div><div className="hero-index">01 / PROFILE</div></div><div className="hero-bottom"><span>PYTHON BACKEND</span><span>GENERATIVE AI</span><span>AGENTIC WORKFLOWS</span><span>MULTI-CLOUD</span></div></section>
